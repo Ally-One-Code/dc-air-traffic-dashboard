@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DC Air Traffic Dashboard</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: #0a0e1a; color: #e0e6ed; overflow: hidden; height: 100vh; }
+
+  .app { display: grid; grid-template-columns: 1fr 360px; grid-template-rows: 64px 1fr 48px; height: 100vh; }
+
+  /* Header */
+  .header {
+    grid-column: 1 / -1;
+    background: linear-gradient(135deg, #0d1527 0%, #1a2744 100%);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 24px;
+    border-bottom: 1px solid rgba(59, 130, 246, 0.3);
+    box-shadow: 0 2px 20px rgba(0,0,0,0.4);
+  }
+  .header-left { display: flex; align-items: center; gap: 16px; }
+  .header-left .icon { font-size: 28px; }
+  .header-left h1 { font-size: 20px; font-weight: 600; letter-spacing: 0.5px; }
+  .header-left h1 span { color: #3b82f6; }
+  .header-right { display: flex; align-items: center; gap: 20px; font-size: 13px; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; display: inline-block; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+  .stat-badge {
+    background: rgba(59, 130, 246, 0.15);
+    border: 1px solid rgba(59, 130, 246, 0.3);
+    border-radius: 8px; padding: 6px 14px;
+    font-size: 13px; font-weight: 500;
+  }
+  .stat-badge .num { color: #60a5fa; font-weight: 700; font-size: 16px; margin-right: 4px; }
+
+  /* Map */
+  .map-container { position: relative; }
+  #map { width: 100%; height: 100%; background: #0a0e1a; }
+
+  /* Sidebar */
+  .sidebar {
+    background: #0f1629;
+    border-left: 1px solid rgba(59, 130, 246, 0.2);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .sidebar-header {
+    padding: 16px 20px; font-size: 14px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 1px; color: #94a3b8;
+    border-bottom: 1px solid rgba(59, 130, 246, 0.15);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .sidebar-header .filter-group { display: flex; gap: 6px; }
+  .filter-btn {
+    background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3);
+    color: #94a3b8; border-radius: 6px; padding: 3px 10px; font-size: 11px;
+    cursor: pointer; transition: all 0.2s;
+  }
+  .filter-btn.active, .filter-btn:hover { background: rgba(59, 130, 246, 0.3); color: #e0e6ed; }
+
+  .flight-list { flex: 1; overflow-y: auto; padding: 8px; }
+  .flight-list::-webkit-scrollbar { width: 4px; }
+  .flight-list::-webkit-scrollbar-thumb { background: rgba(59,130,246,0.3); border-radius: 2px; }
+
+  .flight-card {
+    background: linear-gradient(135deg, rgba(30, 41, 59, 0.8), rgba(15, 23, 42, 0.9));
+    border: 1px solid rgba(59, 130, 246, 0.15);
+    border-radius: 10px; padding: 14px 16px; margin-bottom: 8px;
+    cursor: pointer; transition: all 0.25s ease;
+  }
+  .flight-card:hover, .flight-card.selected {
+    border-color: rgba(59, 130, 246, 0.5);
+    background: linear-gradient(135deg, rgba(30, 41, 59, 1), rgba(20, 30, 55, 1));
+    transform: translateX(-2px);
+    box-shadow: 4px 0 15px rgba(59, 130, 246, 0.1);
+  }
+  .flight-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .callsign { font-size: 16px; font-weight: 700; color: #60a5fa; letter-spacing: 0.5px; }
+  .origin-flag { font-size: 11px; color: #94a3b8; background: rgba(100,116,139,0.2); padding: 2px 8px; border-radius: 4px; }
+  .flight-data-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .data-cell { }
+  .data-label { font-size: 9px; text-transform: uppercase; color: #64748b; letter-spacing: 0.5px; }
+  .data-value { font-size: 13px; font-weight: 600; color: #cbd5e1; }
+  .data-value.alt { color: #fbbf24; }
+  .data-value.spd { color: #34d399; }
+  .data-value.hdg { color: #a78bfa; }
+
+  /* Footer */
+  .footer {
+    grid-column: 1 / -1;
+    background: #0d1527;
+    border-top: 1px solid rgba(59, 130, 246, 0.2);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 24px; font-size: 12px; color: #64748b;
+  }
+  .airports-bar { display: flex; gap: 16px; }
+  .airport-tag {
+    display: flex; align-items: center; gap: 6px;
+    background: rgba(59, 130, 246, 0.1); border-radius: 6px; padding: 4px 12px;
+  }
+  .airport-tag .code { font-weight: 700; color: #60a5fa; }
+  .airport-tag .count { color: #94a3b8; }
+
+  /* Leaflet custom */
+  .leaflet-container { background: #0a0e1a !important; }
+  .leaflet-tile-pane { filter: saturate(0.3) brightness(0.4) contrast(1.2); }
+  .leaflet-control-zoom a { background: #1e293b !important; color: #94a3b8 !important; border-color: rgba(59,130,246,0.3) !important; }
+  .leaflet-control-attribution { display: none !important; }
+
+  /* Aircraft marker */
+  .aircraft-icon {
+    filter: drop-shadow(0 0 6px rgba(59, 130, 246, 0.6));
+    transition: transform 0.3s ease;
+  }
+
+  /* Data block tooltip */
+  .data-block {
+    background: rgba(15, 22, 41, 0.95) !important;
+    border: 1px solid rgba(59, 130, 246, 0.4) !important;
+    border-radius: 8px !important;
+    padding: 8px 12px !important;
+    font-family: 'Segoe UI', system-ui, sans-serif !important;
+    color: #e0e6ed !important;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.5) !important;
+    font-size: 12px !important;
+    line-height: 1.5 !important;
+    white-space: nowrap !important;
+  }
+  .data-block::before { border-right-color: rgba(59, 130, 246, 0.4) !important; }
+  .data-block .db-callsign { font-weight: 700; color: #60a5fa; font-size: 14px; }
+  .data-block .db-row { display: flex; gap: 12px; }
+  .data-block .db-alt { color: #fbbf24; }
+  .data-block .db-spd { color: #34d399; }
+  .data-block .db-hdg { color: #a78bfa; }
+
+  /* No flights */
+  .no-flights { text-align: center; padding: 40px 20px; color: #475569; }
+  .no-flights .icon { font-size: 48px; margin-bottom: 12px; }
+
+  /* Airport markers */
+  .airport-marker {
+    background: rgba(59, 130, 246, 0.2);
+    border: 2px solid rgba(59, 130, 246, 0.6);
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 700; color: #60a5fa;
+    text-shadow: 0 0 4px rgba(0,0,0,0.8);
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div class="header-left">
+      <span class="icon">✈️</span>
+      <h1>DC <span>Air Traffic</span> Dashboard</h1>
+    </div>
+    <div class="header-right">
+      <div class="stat-badge"><span class="num" id="total-count">0</span> aircraft</div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <span class="status-dot"></span>
+        <span id="update-time">Connecting...</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="map-container">
+    <div id="map"></div>
+  </div>
+
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <span>Flight List</span>
+      <div class="filter-group">
+        <button class="filter-btn active" data-filter="all">All</button>
+        <button class="filter-btn" data-filter="low">Low Alt</button>
+        <button class="filter-btn" data-filter="high">High Alt</button>
+      </div>
+    </div>
+    <div class="flight-list" id="flight-list"></div>
+  </div>
+
+  <div class="footer">
+    <div class="airports-bar">
+      <div class="airport-tag"><span class="code">DCA</span><span class="count" id="dca-count">0</span></div>
+      <div class="airport-tag"><span class="code">IAD</span><span class="count" id="iad-count">0</span></div>
+      <div class="airport-tag"><span class="code">BWI</span><span class="count" id="bwi-count">0</span></div>
+    </div>
+    <span>Data: OpenSky Network · Updates every 10s · <span id="last-update"></span></span>
+  </div>
+</div>
+
+<script>
+// DC area bounding box
+const BOUNDS = { lamin: 38.4, lomin: -77.9, lamax: 39.4, lomax: -76.4 };
+
+// Airport locations
+const AIRPORTS = [
+  { code: 'DCA', name: 'Reagan National', lat: 38.8521, lon: -77.0402 },
+  { code: 'IAD', name: 'Dulles Intl', lat: 38.9445, lon: -77.4558 },
+  { code: 'BWI', name: 'Baltimore-Washington', lat: 39.1754, lon: -76.6684 }
+];
+
+// Init map
+const map = L.map('map', {
+  center: [38.9, -77.1],
+  zoom: 10,
+  zoomControl: true,
+  attributionControl: false
+});
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  maxZoom: 18
+}).addTo(map);
+
+// Airport markers
+AIRPORTS.forEach(apt => {
+  const el = L.divIcon({
+    className: '',
+    html: `<div class="airport-marker" style="width:36px;height:36px;">${apt.code}</div>`,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18]
+  });
+  L.marker([apt.lat, apt.lon], { icon: el, interactive: false }).addTo(map);
+});
+
+// Aircraft SVG icon
+function createAircraftIcon(heading, onGround) {
+  const color = onGround ? '#64748b' : '#3b82f6';
+  const svg = `<svg width="28" height="28" viewBox="0 0 24 24" style="transform:rotate(${heading || 0}deg)" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 2L8 10H3L2 12L8 14V20L6 21V22L12 20L18 22V21L16 20V14L22 12L21 10H16L12 2Z" fill="${color}" stroke="${onGround ? '#475569' : '#60a5fa'}" stroke-width="0.5"/>
+  </svg>`;
+  return L.divIcon({
+    className: 'aircraft-icon',
+    html: svg,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14]
+  });
+}
+
+// State
+let markers = {};
+let flights = [];
+let selectedIcao = null;
+let activeFilter = 'all';
+
+// Filters
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeFilter = btn.dataset.filter;
+    renderFlightList();
+  });
+});
+
+function metersToFeet(m) { return m ? Math.round(m * 3.28084) : null; }
+function msToKnots(ms) { return ms ? Math.round(ms * 1.94384) : null; }
+
+function nearestAirport(lat, lon) {
+  let best = null, bestDist = Infinity;
+  AIRPORTS.forEach(a => {
+    const d = Math.sqrt((a.lat - lat) ** 2 + (a.lon - lon) ** 2);
+    if (d < bestDist) { bestDist = d; best = a.code; }
+  });
+  return bestDist < 0.3 ? best : null;
+}
+
+function formatDataBlock(f) {
+  const alt = f.alt_ft ? f.alt_ft.toLocaleString() + ' ft' : 'GND';
+  const spd = f.speed_kts ? f.speed_kts + ' kts' : '—';
+  const hdg = f.heading != null ? Math.round(f.heading) + '°' : '—';
+  const vr = f.vertical_rate ? (f.vertical_rate > 0 ? '↑' : '↓') + Math.abs(Math.round(f.vertical_rate * 196.85)) + ' fpm' : '';
+  return `<div class="data-block">
+    <div class="db-callsign">${f.callsign || f.icao24}</div>
+    <div class="db-row">
+      <span class="db-alt">${alt}</span>
+      <span class="db-spd">${spd}</span>
+      <span class="db-hdg">${hdg}</span>
+    </div>
+    ${vr ? `<div style="color:#94a3b8;font-size:11px">${vr} · ${f.origin || ''}</div>` : ''}
+  </div>`;
+}
+
+function renderFlightList() {
+  const list = document.getElementById('flight-list');
+  let filtered = flights;
+  if (activeFilter === 'low') filtered = flights.filter(f => (f.alt_ft || 0) < 10000);
+  if (activeFilter === 'high') filtered = flights.filter(f => (f.alt_ft || 0) >= 10000);
+
+  if (filtered.length === 0) {
+    list.innerHTML = '<div class="no-flights"><div class="icon">🛬</div><div>No flights in view</div></div>';
+    return;
+  }
+
+  list.innerHTML = filtered.sort((a, b) => (b.alt_ft || 0) - (a.alt_ft || 0)).map(f => {
+    const alt = f.alt_ft ? f.alt_ft.toLocaleString() + ' ft' : 'GND';
+    const spd = f.speed_kts ? f.speed_kts + ' kts' : '—';
+    const hdg = f.heading != null ? Math.round(f.heading) + '°' : '—';
+    const sel = f.icao24 === selectedIcao ? 'selected' : '';
+    return `<div class="flight-card ${sel}" data-icao="${f.icao24}" onclick="selectFlight('${f.icao24}')">
+      <div class="flight-card-header">
+        <span class="callsign">${f.callsign || f.icao24}</span>
+        <span class="origin-flag">${f.origin || '—'}</span>
+      </div>
+      <div class="flight-data-grid">
+        <div class="data-cell"><div class="data-label">Alt</div><div class="data-value alt">${alt}</div></div>
+        <div class="data-cell"><div class="data-label">Speed</div><div class="data-value spd">${spd}</div></div>
+        <div class="data-cell"><div class="data-label">Heading</div><div class="data-value hdg">${hdg}</div></div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function selectFlight(icao) {
+  selectedIcao = icao === selectedIcao ? null : icao;
+  renderFlightList();
+  if (selectedIcao && markers[selectedIcao]) {
+    const m = markers[selectedIcao];
+    map.panTo(m.getLatLng(), { animate: true });
+    m.openTooltip();
+  }
+}
+
+async function fetchFlights() {
+  try {
+    const url = `https://opensky-network.org/api/states/all?lamin=${BOUNDS.lamin}&lomin=${BOUNDS.lomin}&lamax=${BOUNDS.lamax}&lomax=${BOUNDS.lomax}`;
+    const res = await fetch(url);
+    const data = await res.json();
+
+    const states = data.states || [];
+    const newIcaos = new Set();
+
+    flights = states.map(s => {
+      const [icao24, callsign, origin, , , lon, lat, alt, onGround, velocity, heading, verticalRate] = s;
+      return {
+        icao24, callsign: (callsign || '').trim(), origin: origin || '',
+        lat, lon, alt_ft: metersToFeet(alt), on_ground: onGround,
+        speed_kts: msToKnots(velocity), heading, vertical_rate: verticalRate
+      };
+    }).filter(f => f.lat && f.lon);
+
+    // Update markers
+    flights.forEach(f => {
+      newIcaos.add(f.icao24);
+      const icon = createAircraftIcon(f.heading, f.on_ground);
+      const tooltip = formatDataBlock(f);
+
+      if (markers[f.icao24]) {
+        markers[f.icao24].setLatLng([f.lat, f.lon]);
+        markers[f.icao24].setIcon(icon);
+        markers[f.icao24].setTooltipContent(tooltip);
+      } else {
+        markers[f.icao24] = L.marker([f.lat, f.lon], { icon })
+          .bindTooltip(tooltip, { permanent: false, direction: 'right', offset: [16, 0], className: 'data-block' })
+          .addTo(map);
+        markers[f.icao24].on('click', () => selectFlight(f.icao24));
+      }
+    });
+
+    // Remove old markers
+    Object.keys(markers).forEach(icao => {
+      if (!newIcaos.has(icao)) {
+        map.removeLayer(markers[icao]);
+        delete markers[icao];
+      }
+    });
+
+    // Airport counts
+    const counts = { DCA: 0, IAD: 0, BWI: 0 };
+    flights.forEach(f => {
+      const apt = nearestAirport(f.lat, f.lon);
+      if (apt) counts[apt]++;
+    });
+    document.getElementById('dca-count').textContent = counts.DCA;
+    document.getElementById('iad-count').textContent = counts.IAD;
+    document.getElementById('bwi-count').textContent = counts.BWI;
+
+    // Update UI
+    document.getElementById('total-count').textContent = flights.length;
+    const now = new Date();
+    document.getElementById('update-time').textContent = 'Live';
+    document.getElementById('last-update').textContent = now.toLocaleTimeString();
+
+    renderFlightList();
+  } catch (err) {
+    console.error('Fetch error:', err);
+    document.getElementById('update-time').textContent = 'Retry...';
+  }
+}
+
+// Initial fetch + interval
+fetchFlights();
+setInterval(fetchFlights, 10000);
+</script>
+</body>
+</html>
